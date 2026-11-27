@@ -1,6 +1,12 @@
 import asyncio
 import os
 import socket
+
+# Constrain native thread pools (ONNX Runtime / OpenBLAS) to avoid OOM on 512MB containers
+os.environ.setdefault("OMP_NUM_THREADS", "1")
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+os.environ.setdefault("MKL_NUM_THREADS", "1")
+os.environ.setdefault("ORT_NUM_THREADS", "1")
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware

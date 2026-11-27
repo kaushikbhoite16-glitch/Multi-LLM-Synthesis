@@ -120,7 +120,10 @@ class DynamicWebRetriever:
             }
 
             chunks = self.chunker.chunk_document(doc_id, item.get("content", ""), base_meta)
-            all_chunks.extend(chunks)
+            all_chunks.extend(chunks[:2])
+            if len(all_chunks) >= 8:
+                all_chunks = all_chunks[:8]
+                break
 
         if all_chunks:
             chunk_ids = [c["chunk_id"] for c in all_chunks]
@@ -129,6 +132,8 @@ class DynamicWebRetriever:
 
             vector_store.add_chunks(DYNAMIC_WEB_COLLECTION, chunk_ids, documents, metadatas)
             bm25_retriever.index_collection(DYNAMIC_WEB_COLLECTION)
+            import gc
+            gc.collect()
             logger.info(f"Cached {len(all_chunks)} web chunks for query: '{query}' (expires {expires_at})")
 
         # 5. Return hybrid search from dynamic_web_cache
@@ -180,7 +185,7 @@ class DynamicWebRetriever:
                     data = res.json()
                     results = []
                     for r in data.get("results", []):
-                        content = (r.get("content") or r.get("raw_content") or "").strip()
+                        content = (r.get("raw_content") or r.get("content") or "").strip()
                         if not content:
                             continue
                         results.append({
