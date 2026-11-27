@@ -1,17 +1,47 @@
+import asyncio
 import os
+import socket
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from app.config import settings
+from app.config import mask_database_url, settings
 from app.api.routes import router
 from app.database.session import engine, Base
 from app.utils.logger import logger
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    logger.info("Initializing database schema...")
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+    masked_db = mask_database_url(settings.DATABASE_URL)
+    logger.info("Initializing database schema (%s)...", masked_db)
+    last_db_err: Exception | None = None
+    for attempt in range(1, 4):
+        try:
+            async with engine.begin() as conn:
+                await conn.run_sync(Base.metadata.create_all)
+            last_db_err = None
+            break
+        except socket.gaierror as exc:
+            logger.error(
+                "PostgreSQL DNS resolution failed for %s (%s). "
+                "If using Render's Internal Database URL (dpg-...-a), verify the Web Service "
+                "and PostgreSQL database are in the same Render region/account, or use the "
+                "External Database URL (*.render.com) with sslmode=require.",
+                masked_db,
+                exc,
+            )
+            raise
+        except (OSError, TimeoutError, ConnectionError) as exc:
+            last_db_err = exc
+            logger.warning(
+                "Database connection attempt %d/3 failed for %s: %s",
+                attempt,
+                masked_db,
+                exc,
+            )
+            if attempt < 3:
+                await asyncio.sleep(2.0 * attempt)
+    if last_db_err is not None:
+        raise last_db_err
     
     # Ensure administrator user exists and has admin role
     try:

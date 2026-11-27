@@ -1,31 +1,70 @@
 import os
-from typing import List
+from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
-def _normalize_database_url(url: str) -> str:
+def _extract_sslmode(url: str) -> Tuple[str, Optional[str]]:
     """
-    Normalize the DATABASE_URL to use the correct SQLAlchemy async driver.
-
-    Render's managed PostgreSQL service provides the connection URL as
-    'postgres://...' or 'postgresql://...'. SQLAlchemy's create_async_engine
-    with a bare 'postgresql://' scheme selects psycopg (psycopg3) as the
-    default async dialect. Since only asyncpg is installed, this causes
-    ModuleNotFoundError: No module named 'psycopg'.
-
-    This function rewrites any bare PostgreSQL scheme to 'postgresql+asyncpg://'
-    so that the installed asyncpg driver is always selected for PostgreSQL
-    connections. SQLite URLs are left unchanged.
+    Normalizes DATABASE_URL for SQLAlchemy asyncpg and strips libpq-only query
+    parameters (such as `sslmode` and `channel_binding`) that asyncpg rejects.
+    Returns (normalized_url, sslmode).
     """
     if not url:
-        return url
-    if url.startswith("postgres://"):
-        return url.replace("postgres://", "postgresql+asyncpg://", 1)
-    if url.startswith("postgresql://"):
-        return url.replace("postgresql://", "postgresql+asyncpg://", 1)
-    # Already has a driver specifier (e.g. postgresql+asyncpg://, sqlite+aiosqlite://)
-    return url
+        return url, None
+    cleaned = url.strip().strip('"').strip("'")
+    if cleaned.startswith("postgres://"):
+        cleaned = cleaned.replace("postgres://", "postgresql+asyncpg://", 1)
+    elif cleaned.startswith("postgresql://"):
+        cleaned = cleaned.replace("postgresql://", "postgresql+asyncpg://", 1)
+
+    if not cleaned.startswith("postgresql+asyncpg://"):
+        return cleaned, None
+
+    parsed = urlsplit(cleaned)
+    query_params = parse_qs(parsed.query, keep_blank_values=True)
+    sslmode_vals = query_params.pop("sslmode", None)
+    query_params.pop("channel_binding", None)
+    sslmode = sslmode_vals[0].lower() if sslmode_vals else None
+
+    new_query = urlencode(query_params, doseq=True)
+    normalized = urlunsplit((parsed.scheme, parsed.netloc, parsed.path, new_query, parsed.fragment))
+    return normalized, sslmode
+
+
+def _normalize_database_url(url: str) -> str:
+    """Normalizes DATABASE_URL to use `postgresql+asyncpg://` without unsupported libpq params."""
+    normalized, _ = _extract_sslmode(url)
+    return normalized
+
+
+def get_database_connect_args(raw_url: str) -> Dict[str, Any]:
+    """Builds driver-appropriate connect_args (including asyncpg SSL for Render External DBs)."""
+    normalized, sslmode = _extract_sslmode(raw_url)
+    if "sqlite" in normalized:
+        return {"check_same_thread": False}
+    if normalized.startswith("postgresql+asyncpg://"):
+        parsed = urlsplit(normalized)
+        host = (parsed.hostname or "").lower()
+        connect_args: Dict[str, Any] = {"timeout": 15}
+        if sslmode in ("require", "verify-ca", "verify-full") or host.endswith(".render.com"):
+            connect_args["ssl"] = "require"
+        elif sslmode == "disable":
+            connect_args["ssl"] = False
+        return connect_args
+    return {}
+
+
+def mask_database_url(url: str) -> str:
+    """Returns a secret-free representation of DATABASE_URL for startup diagnostics."""
+    try:
+        parsed = urlsplit(url)
+        host = parsed.hostname or ""
+        port = f":{parsed.port}" if parsed.port else ""
+        return f"{parsed.scheme}://{host}{port}{parsed.path}"
+    except Exception:
+        return "<database-url>"
 
 
 class Settings(BaseSettings):
