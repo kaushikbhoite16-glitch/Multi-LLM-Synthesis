@@ -50,7 +50,7 @@ async def run_verification():
         
         req = PipelineRunRequest(
             query=query,
-            models=["google/gemini-2.5-flash", "openai/gpt-4o-mini", "meta-llama/llama-3.1-8b-instruct"],
+            models=["google/gemma-4-31b-it:free", "meta-llama/llama-3.1-8b-instruct"],
             preferences=UserPreferenceSchema(scoring_mode="balanced"),
             execution_mode="live" # test how live handles expired key or simulation fallback
         )

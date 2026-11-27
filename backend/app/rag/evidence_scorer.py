@@ -45,6 +45,36 @@ class EvidenceScorer:
         score = 2.0 + 8.0 * max(0.0, min(1.0, raw))
         return round(score, 2)
 
+    def calculate_evidence_relevance(
+        self,
+        response_text: str,
+        evidence_chunks: List[Dict[str, Any]],
+        verified_claims: List[Dict[str, Any]]
+    ) -> float:
+        """Scores response similarity to retrieved web evidence on a 0-10 scale."""
+        confidences = [
+            max(0.0, min(1.0, float(claim.get("confidence", 0.0))))
+            for claim in verified_claims
+        ]
+        if confidences:
+            return round(10.0 * sum(confidences) / len(confidences), 2)
+
+        evidence_texts = [
+            str(chunk.get("text") or "").strip()
+            for chunk in evidence_chunks
+            if str(chunk.get("text") or "").strip()
+        ]
+        if not response_text.strip() or not evidence_texts:
+            return 0.0
+
+        response_embedding = embedding_service.embed_query(response_text[:1000])
+        evidence_embeddings = embedding_service.embed_documents(evidence_texts)
+        best_similarity = max(
+            embedding_service.cosine_similarity(response_embedding, evidence_embedding)
+            for evidence_embedding in evidence_embeddings
+        )
+        return round(max(0.0, min(1.0, best_similarity)) * 10.0, 2)
+
     def calculate_evidence_support(self, verified_claims: List[Dict[str, Any]]) -> float:
         """
         Calculates evidence support on a 0.0 to 10.0 scale based on verified atomic claims.
@@ -109,14 +139,27 @@ class EvidenceScorer:
         """
         Evaluates an individual candidate response against retrieved evidence.
         """
+        web_evidence = [
+            chunk for chunk in evidence_chunks
+            if str(chunk.get("source_type", "")).lower() in {
+                "dynamic_web", "dynamic_web_cache", "web"
+            }
+        ]
+        scoring_evidence = web_evidence or evidence_chunks
         claims = claim_extractor.extract_claims(response_text)
-        verified_claims = evidence_verifier.verify_claims(claims, evidence_chunks)
+        verified_claims = evidence_verifier.verify_claims(claims, scoring_evidence)
 
-        relevance = self.calculate_relevance(query, response_text)
+        if web_evidence:
+            relevance = self.calculate_evidence_relevance(
+                response_text,
+                web_evidence,
+                verified_claims
+            )
+        else:
+            relevance = self.calculate_relevance(query, response_text)
         evidence_support = self.calculate_evidence_support(verified_claims)
         
-        # Guardrail: If candidate response has negligible relevance to user query,
-        # it cannot receive a high evidence support score for the user query
+        # Guardrail: If a response barely matches the selected evidence, cap support.
         if relevance < 3.5:
             evidence_support = min(evidence_support, relevance)
 

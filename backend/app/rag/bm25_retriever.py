@@ -65,7 +65,8 @@ class BM25Retriever:
         self,
         collection_name: str,
         query: str,
-        top_k: int = 5
+        top_k: int = 5,
+        metadata_filter: Optional[Dict[str, Any]] = None
     ) -> List[Dict[str, Any]]:
         """
         Searches the BM25 index for the given collection.
@@ -90,6 +91,11 @@ class BM25Retriever:
         # Pair with records and sort descending
         scored_pairs = []
         for idx, score in enumerate(scores):
+            if metadata_filter and any(
+                records[idx]["metadata"].get(key) != value
+                for key, value in metadata_filter.items()
+            ):
+                continue
             if score > 0.0:  # Only include records with at least one matching term
                 scored_pairs.append((score, records[idx]))
 

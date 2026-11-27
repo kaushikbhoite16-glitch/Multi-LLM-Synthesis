@@ -21,6 +21,12 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
   synthesisModel,
   setSynthesisModel,
 }) => {
+  const candidateModels = availableModels.filter((model) => model.role === 'candidate');
+  const evaluatorModels = availableModels.filter((model) => model.role === 'evaluator');
+  const synthesisModels = availableModels.filter(
+    (model) => model.role === 'candidate' || model.role === 'synthesizer'
+  );
+
   return (
     <div className="bg-slate-900/70 border border-slate-800 rounded-2xl p-5 space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3">
@@ -35,7 +41,7 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
 
       {/* Model Cards Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-        {availableModels.map((model) => {
+        {candidateModels.map((model) => {
           const isSelected = selectedModels.includes(model.id);
           return (
             <div
@@ -80,7 +86,7 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
             onChange={(e) => setEvaluatorModel(e.target.value)}
             className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-sky-500 font-mono"
           >
-            {availableModels.map((m) => (
+            {evaluatorModels.map((m) => (
               <option key={m.id} value={m.id}>
                 {m.name} ({m.provider})
               </option>
@@ -99,7 +105,7 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
             onChange={(e) => setSynthesisModel(e.target.value)}
             className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-sky-500 font-mono"
           >
-            {availableModels.map((m) => (
+            {synthesisModels.map((m) => (
               <option key={m.id} value={m.id}>
                 {m.name} ({m.provider})
               </option>

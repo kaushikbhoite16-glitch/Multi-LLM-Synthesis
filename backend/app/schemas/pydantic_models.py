@@ -156,6 +156,7 @@ class SynthesisResult(BaseModel):
     citations: Optional[List[Dict[str, Any]]] = None
     verified_claims: Optional[List[Dict[str, Any]]] = None
     factuality_score: Optional[float] = None
+    telemetry: Optional[Dict[str, Any]] = None
 
 
 
@@ -176,6 +177,11 @@ class FinalEvaluationResult(BaseModel):
     improvement_pct: float
 
 
+class ConversationTurn(BaseModel):
+    role: str = Field(..., pattern="^(user|assistant)$")
+    content: str = Field(..., min_length=1)
+
+
 class PipelineRunRequest(BaseModel):
     query: str
     models: Optional[List[str]] = None
@@ -186,6 +192,7 @@ class PipelineRunRequest(BaseModel):
     execution_mode: Optional[str] = "live"  # "live" or "simulation"
     enable_rag: Optional[bool] = True
     rag_sources: Optional[List[str]] = None
+    conversation_history: Optional[List[ConversationTurn]] = None
 
 
 class PipelineRunResponse(BaseModel):
@@ -210,6 +217,7 @@ class PipelineRunResponse(BaseModel):
     trace_id: Optional[str] = None
     retrieved_evidence: Optional[List[Dict[str, Any]]] = None
     rag_sources_used: Optional[List[str]] = None
+    stage_timings: Optional[Dict[str, Any]] = None
 
 
 

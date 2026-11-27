@@ -14,6 +14,8 @@ SOURCE_AUTHORITY_WEIGHTS = {
     "default": 1.0
 }
 
+MIN_RETRIEVAL_RERANK_SCORE = 0.35
+
 def get_source_authority_weight(source_type: str, metadata: Optional[Dict[str, Any]] = None) -> float:
     base = SOURCE_AUTHORITY_WEIGHTS.get(source_type.lower(), 1.0)
     if metadata:

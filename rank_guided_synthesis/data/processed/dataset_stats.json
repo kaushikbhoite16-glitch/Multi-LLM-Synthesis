@@ -1,0 +1,32 @@
+{
+  "test": {
+    "streamed": 1112,
+    "kept": 1000,
+    "filtered_empty_or_short": 1,
+    "filtered_too_long": 42,
+    "filtered_refusal_boilerplate": 66,
+    "filtered_duplicate_or_leakage": 3,
+    "filtered_insufficient_candidates": 0,
+    "filtered_json_error": 0
+  },
+  "validation": {
+    "streamed": 1088,
+    "kept": 1000,
+    "filtered_empty_or_short": 0,
+    "filtered_too_long": 31,
+    "filtered_refusal_boilerplate": 50,
+    "filtered_duplicate_or_leakage": 7,
+    "filtered_insufficient_candidates": 0,
+    "filtered_json_error": 0
+  },
+  "train": {
+    "streamed": 11241,
+    "kept": 10000,
+    "filtered_empty_or_short": 3,
+    "filtered_too_long": 342,
+    "filtered_refusal_boilerplate": 542,
+    "filtered_duplicate_or_leakage": 354,
+    "filtered_insufficient_candidates": 0,
+    "filtered_json_error": 0
+  }
+}

@@ -1,3 +1,4 @@
+import asyncio
 import time
 import uuid
 import os
@@ -22,6 +23,12 @@ from app.services.evaluator import ResponseEvaluator
 from app.services.ranking import RankingEngine
 from app.services.conflict_analyzer import ConflictAnalyzer
 from app.services.context_builder import ContextBuilder
+from app.services.context_window import (
+    build_candidate_messages,
+    build_retrieval_query,
+    format_history_summary,
+    trim_context_window,
+)
 from app.services.synthesizer import SynthesizerService
 from app.services.final_evaluator import FinalEvaluator
 from app.rag.hybrid_retriever import hybrid_retriever
@@ -76,57 +83,91 @@ class PipelineOrchestrator:
         if req.scoring_mode:
             preferences.scoring_mode = req.scoring_mode
 
-        # 2. Query Analysis
-        analysis: QueryAnalysisResult = await self.query_analyzer.analyze(
-            query=req.query,
-            model=evaluator_model,
-            force_mock=force_mock
-        )
+        # 1.5. Session Context Window (Multi-turn memory)
+        trimmed_history = trim_context_window(req.conversation_history)
+        retrieval_query = build_retrieval_query(req.query, trimmed_history)
 
-        # 2.5. Hybrid RAG Retrieval across Knowledge Bases
-        evidence_chunks = []
-        rag_sources_used = []
-        if req.enable_rag:
-            log_stage("pipeline", "Executing Hybrid RAG Retrieval (General, Academic, Dynamic Web)")
-            try:
-                evidence_chunks = await hybrid_retriever.retrieve_evidence(
-                    query=req.query,
-                    sources=req.rag_sources,
-                    top_k=settings.RAG_TOP_K_PER_SOURCE
-                )
-                rag_sources_used = list({e["source_type"] for e in evidence_chunks})
-            except Exception as e:
-                logger.warning(f"Hybrid retrieval stage encountered an issue: {e}")
+        # 2 & 2.5. Run Query Analysis and Hybrid RAG Retrieval in parallel
+        async def _run_query_analysis():
+            t0 = time.perf_counter()
+            res = await self.query_analyzer.analyze(
+                query=req.query,
+                model=synthesis_model,
+                force_mock=force_mock
+            )
+            return res, round((time.perf_counter() - t0) * 1000.0, 2)
+
+        async def _run_rag_retrieval():
+            t0 = time.perf_counter()
+            chunks = []
+            sources_used = []
+            if req.enable_rag:
+                log_stage("pipeline", "Executing Hybrid RAG Retrieval (General, Academic, Dynamic Web)")
+                try:
+                    chunks = await hybrid_retriever.retrieve_evidence(
+                        query=retrieval_query,
+                        sources=req.rag_sources,
+                        top_k=settings.RAG_TOP_K_PER_SOURCE
+                    )
+                    sources_used = list({e["source_type"] for e in chunks})
+                except Exception as e:
+                    logger.warning(f"Hybrid retrieval stage encountered an issue: {e}")
+            return chunks, sources_used, round((time.perf_counter() - t0) * 1000.0, 2)
+
+        (analysis, query_analysis_ms), (evidence_chunks, rag_sources_used, chromadb_retrieval_ms) = await asyncio.gather(
+            _run_query_analysis(),
+            _run_rag_retrieval(),
+        )
 
         # 3. Parallel Multi-LLM Generation via OpenRouter
         log_stage("pipeline", f"Executing parallel model calls (mode={'simulation' if is_simulation else 'live'})", count=len(models))
-        messages = [
-            {"role": "user", "content": req.query}
-        ]
+        messages = build_candidate_messages(req.query, trimmed_history)
+        t_stage = time.perf_counter()
         candidates: List[NormalizedResponse] = await self.openrouter.generate_parallel_responses(
             models=models,
             messages=messages,
             max_tokens=preferences.max_tokens or 1500,
             force_mock=force_mock
         )
+        candidate_parallel_ms = round((time.perf_counter() - t_stage) * 1000.0, 2)
+        candidate_per_model_ms = {c.model: c.latency_ms for c in candidates}
 
         # Filter out hard failures for evaluation, but keep valid responses and mock fallbacks
         valid_candidates = [c for c in candidates if c.status in ("success", "mock_fallback") and c.response_text]
         if not valid_candidates:
             raise RuntimeError("All candidate models failed to generate valid responses.")
 
-        # 4. Multi-Criteria Semantic Evaluation
-        log_stage("pipeline", "Evaluating candidate outputs")
-        evaluations: List[EvaluationResult] = await self.evaluator.evaluate_candidates_parallel(
-            query=req.query,
-            preferences=preferences,
-            candidates=valid_candidates,
-            evaluator_model=evaluator_model,
-            force_mock=force_mock
+        # 4 & 6. Run Multi-Criteria Semantic Evaluation and Conflict Analysis in parallel
+        log_stage("pipeline", "Evaluating candidate outputs and analyzing conflicts in parallel")
+
+        async def _run_evaluation():
+            t0 = time.perf_counter()
+            res = await self.evaluator.evaluate_candidates_parallel(
+                query=req.query,
+                preferences=preferences,
+                candidates=valid_candidates,
+                evaluator_model=evaluator_model,
+                force_mock=force_mock
+            )
+            return res, round((time.perf_counter() - t0) * 1000.0, 2)
+
+        async def _run_conflict_analysis():
+            t0 = time.perf_counter()
+            res = await self.conflict_analyzer.analyze_conflicts(
+                query=req.query,
+                candidates=valid_candidates,
+                model=synthesis_model
+            )
+            return res, round((time.perf_counter() - t0) * 1000.0, 2)
+
+        (evaluations, evaluation_ms), (conflicts, conflict_analysis_ms) = await asyncio.gather(
+            _run_evaluation(),
+            _run_conflict_analysis(),
         )
 
         # 5. Multi-Criteria Scoring & Ranking with Evidence Grounding & Resource Penalties
         log_stage("pipeline", "Ranking candidates with evidence-grounded composite scoring")
+        t_stage = time.perf_counter()
         evidence_rankings = []
         if evidence_chunks:
             try:
@@ -135,6 +176,25 @@ class PipelineOrchestrator:
                     candidates=valid_candidates,
                     evidence_chunks=evidence_chunks
                 )
+                if any(
+                    str(ev.get("source_type", "")).lower() in {
+                        "dynamic_web", "dynamic_web_cache", "web"
+                    }
+                    for ev in evidence_chunks
+                ):
+                    evidence_by_response = {
+                        str(ev.get("response_id")): ev
+                        for ev in evidence_rankings
+                    }
+                    for evaluation in evaluations:
+                        evidence_evaluation = evidence_by_response.get(
+                            str(evaluation.response_id)
+                        )
+                        if evidence_evaluation:
+                            web_relevance = evidence_evaluation["breakdown"]["relevance"]
+                            evaluation.relevance = web_relevance
+                            if evaluation.criteria_breakdown is not None:
+                                evaluation.criteria_breakdown["relevance"] = web_relevance
             except Exception as e:
                 logger.warning(f"Evidence scoring warning: {e}")
 
@@ -144,17 +204,11 @@ class PipelineOrchestrator:
             preferences=preferences,
             evidence_evaluations=evidence_rankings
         )
-
-        # 6. Agreement & Conflict Analysis
-        log_stage("pipeline", "Performing conflict and consensus analysis")
-        conflicts: ConflictAnalysisResult = await self.conflict_analyzer.analyze_conflicts(
-            query=req.query,
-            candidates=valid_candidates,
-            model=evaluator_model
-        )
+        ranking_ms = round((time.perf_counter() - t_stage) * 1000.0, 2)
 
         # 7. Structured Context Formation
         log_stage("pipeline", "Forming structured synthesis context")
+        t_stage = time.perf_counter()
         structured_context = ContextBuilder.build_structured_context(
             query=req.query,
             ranked_candidates=ranked_candidates,
@@ -162,9 +216,14 @@ class PipelineOrchestrator:
             preferences=preferences,
             evidence_chunks=evidence_chunks
         )
+        history_block = format_history_summary(trimmed_history)
+        if history_block:
+            structured_context = f"{history_block}\n\n{structured_context}"
+        prompt_construction_ms = round((time.perf_counter() - t_stage) * 1000.0, 2)
 
         # 8. Adaptive Synthesis via Final LLM with Inline Citations
         query_id_placeholder = int(time.time() * 1000) % 1_000_000
+        t_stage = time.perf_counter()
         synthesis: SynthesisResult = await self.synthesizer.synthesize(
             query_id=query_id_placeholder,
             query=req.query,
@@ -172,11 +231,15 @@ class PipelineOrchestrator:
             synthesis_model=synthesis_model,
             preferences=preferences,
             evidence_chunks=evidence_chunks,
-            force_mock=force_mock
+            force_mock=force_mock,
+            ranked_candidates=ranked_candidates,
+            conflicts=conflicts,
+            conversation_history=trimmed_history
         )
+        synthesis_total_ms = round((time.perf_counter() - t_stage) * 1000.0, 2)
 
         # 9. Final Response Evaluation
-
+        t_stage = time.perf_counter()
         final_eval: FinalEvaluationResult = await self.final_evaluator.evaluate_final_response(
             query=req.query,
             synthesis=synthesis,
@@ -185,6 +248,7 @@ class PipelineOrchestrator:
             evaluator_model=evaluator_model,
             force_mock=force_mock
         )
+        final_evaluation_ms = round((time.perf_counter() - t_stage) * 1000.0, 2)
 
         # Determine actual execution mode based on model execution status
         any_fallback = any(c.is_fallback or c.execution_mode == "mock_fallback" for c in candidates) or synthesis.is_fallback
@@ -222,6 +286,42 @@ class PipelineOrchestrator:
             genuine_synth_cost = 0.0 if synthesis.is_fallback else synthesis.cost
             pipeline_cost = round(genuine_cand_cost + genuine_synth_cost, 6)
         total_latency_ms = int((time.perf_counter() - total_pipeline_start) * 1000)
+        synth_tel = synthesis.telemetry or {}
+        stage_timings = {
+            "query_analysis_ms": query_analysis_ms,
+            "chromadb_retrieval_ms": chromadb_retrieval_ms,
+            "candidate_parallel_ms": candidate_parallel_ms,
+            "candidate_per_model_ms": candidate_per_model_ms,
+            "evaluation_ms": evaluation_ms,
+            "ranking_ms": ranking_ms,
+            "conflict_analysis_ms": conflict_analysis_ms,
+            "prompt_construction_ms": round(
+                prompt_construction_ms + float(synth_tel.get("payload_build_ms", 0.0)), 2
+            ),
+            "synthesis_api_ms": float(synth_tel.get("synthesis_api_ms", synthesis.latency_ms)),
+            "synthesis_ttft_ms": synth_tel.get("ttft_ms"),
+            "synthesis_post_verification_ms": float(synth_tel.get("post_verification_ms", 0.0)),
+            "synthesis_total_ms": synthesis_total_ms,
+            "final_evaluation_ms": final_evaluation_ms,
+            "total_pipeline_ms": round((time.perf_counter() - total_pipeline_start) * 1000.0, 2),
+            "synthesis_telemetry": synth_tel,
+        }
+        logger.info(
+            "[TIMING_REPORT] trace=%s total_ms=%.2f query_analysis=%.2f rag=%.2f cand_parallel=%.2f "
+            "eval=%.2f rank=%.2f conflict=%.2f prompt=%.2f synth_api=%.2f post_verify=%.2f final_eval=%.2f",
+            trace_id,
+            stage_timings["total_pipeline_ms"],
+            query_analysis_ms,
+            chromadb_retrieval_ms,
+            candidate_parallel_ms,
+            evaluation_ms,
+            ranking_ms,
+            conflict_analysis_ms,
+            stage_timings["prompt_construction_ms"],
+            stage_timings["synthesis_api_ms"],
+            stage_timings["synthesis_post_verification_ms"],
+            final_evaluation_ms,
+        )
 
         # 10. Research Storage in Database
         if self.db:
@@ -399,6 +499,7 @@ class PipelineOrchestrator:
             environment=env_name,
             trace_id=trace_id,
             retrieved_evidence=evidence_chunks,
-            rag_sources_used=rag_sources_used
+            rag_sources_used=rag_sources_used,
+            stage_timings=stage_timings
         )
 

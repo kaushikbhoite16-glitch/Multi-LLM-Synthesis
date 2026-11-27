@@ -141,21 +141,52 @@ class ChromaVectorStore:
         if col.count() == 0:
             return 0
 
-        now_iso = datetime.datetime.utcnow().isoformat()
-        try:
-            # Query items where expires_at is set and <= now_iso
-            expired_res = col.get(
-                where={"expires_at": {"$lte": now_iso}},
-                include=["metadatas"]
+        now = datetime.datetime.now(datetime.timezone.utc).timestamp()
+        expired_ids = []
+        offset = 0
+        batch_size = 1000
+
+        while True:
+            batch = col.get(
+                include=["metadatas"],
+                limit=batch_size,
+                offset=offset
             )
-            expired_ids = expired_res.get("ids", [])
-            if expired_ids:
-                col.delete(ids=expired_ids)
-                logger.info(f"Pruned {len(expired_ids)} expired records from {DYNAMIC_WEB_COLLECTION}")
-                return len(expired_ids)
-        except Exception as e:
-            logger.warning(f"Error during expired cache pruning: {e}")
-        return 0
+            ids = batch.get("ids", [])
+            metadatas = batch.get("metadatas", [])
+            if not ids:
+                break
+
+            for idx, record_id in enumerate(ids):
+                metadata = metadatas[idx] if idx < len(metadatas) else {}
+                expires_at = metadata.get("expires_at")
+                if isinstance(expires_at, (int, float)):
+                    is_expired = expires_at <= now
+                elif isinstance(expires_at, str) and expires_at:
+                    try:
+                        expires = datetime.datetime.fromisoformat(
+                            expires_at.replace("Z", "+00:00")
+                        )
+                        if expires.tzinfo is None:
+                            expires = expires.replace(tzinfo=datetime.timezone.utc)
+                        is_expired = expires.timestamp() <= now
+                    except ValueError:
+                        logger.warning(f"Invalid expiration timestamp for web record {record_id}")
+                        continue
+                else:
+                    continue
+
+                if is_expired:
+                    expired_ids.append(record_id)
+
+            offset += len(ids)
+            if len(ids) < batch_size:
+                break
+
+        if expired_ids:
+            col.delete(ids=expired_ids)
+            logger.info(f"Pruned {len(expired_ids)} expired records from {DYNAMIC_WEB_COLLECTION}")
+        return len(expired_ids)
 
     def delete_document_chunks(self, collection_name: str, document_id: str) -> int:
         """Deletes all chunks associated with a specific document ID."""

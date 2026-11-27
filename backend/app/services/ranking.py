@@ -16,8 +16,8 @@ class RankingEngine:
         evidence_evaluations: Optional[List[Dict[str, Any]]] = None
     ) -> List[RankedResponse]:
         """
-        Ranks candidate responses descending by their multi-criteria composite score,
-        incorporating evidence support, verified claims, and citations when RAG is active.
+        Ranks by relevance first, using the composite score as a tie-breaker.
+        Evidence support, verified claims, and citations are incorporated when RAG is active.
         """
         scored_items = ScoringEngine.calculate_composite_scores(candidates, evaluations, preferences)
         
@@ -54,8 +54,18 @@ class RankingEngine:
                 item["citations"] = []
                 item["evidence_breakdown"] = {}
 
-        # Sort descending by composite overall_score
-        sorted_items = sorted(scored_items, key=lambda x: x["overall_score"], reverse=True)
+        # Relevance is the primary ranking criterion; composite quality breaks ties.
+        sorted_items = sorted(
+            scored_items,
+            key=lambda item: (
+                item["evidence_breakdown"].get(
+                    "relevance",
+                    item["evaluation"].relevance
+                ),
+                item["overall_score"]
+            ),
+            reverse=True
+        )
         
         ranked_responses: List[RankedResponse] = []
         for idx, item in enumerate(sorted_items):

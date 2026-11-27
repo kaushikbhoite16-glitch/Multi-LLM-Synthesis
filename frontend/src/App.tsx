@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Sidebar } from './components/Sidebar';
 import { DashboardPage } from './pages/DashboardPage';
-import { QueryPage } from './pages/QueryPage';
+import { QueryPage, ChatMessage } from './pages/QueryPage';
 import { FinalResultPage } from './pages/FinalResultPage';
 import { ResponseComparisonPage } from './pages/ResponseComparisonPage';
 import { AnalyticsPage } from './pages/AnalyticsPage';
@@ -19,7 +19,8 @@ import { apiService } from './services/api';
 import {
   ModelConfig,
   PipelineRunResponse,
-  AnalyticsData
+  AnalyticsData,
+  ConversationTurn
 } from './types';
 import { Menu } from 'lucide-react';
 
@@ -31,10 +32,31 @@ const MainApp: React.FC = () => {
   const [models, setModels] = useState<ModelConfig[]>([]);
   const [latestResult, setLatestResult] = useState<PipelineRunResponse | null>(null);
   const [analytics, setAnalytics] = useState<AnalyticsData | null>(null);
-  const [isMock, setIsMock] = useState(true);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [authModalMode, setAuthModalMode] = useState<'login' | 'signup' | 'forgot' | 'reset' | 'admin'>('login');
   const [authResetToken, setAuthResetToken] = useState('');
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>(() => {
+    try {
+      const saved = localStorage.getItem('multi_llm_chat_messages');
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [conversationHistory, setConversationHistory] = useState<ConversationTurn[]>(() => {
+    try {
+      const saved = localStorage.getItem('multi_llm_context_window');
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('multi_llm_chat_messages', JSON.stringify(chatMessages.slice(-20)));
+    } catch {}
+  }, [chatMessages]);
 
   useEffect(() => {
     // Check if user followed a password reset link: ?mode=reset&token=...
@@ -58,7 +80,6 @@ const MainApp: React.FC = () => {
 
       const analyticsData = await apiService.getAnalytics();
       setAnalytics(analyticsData);
-      setIsMock(analyticsData.is_mock);
     } catch (e) {
       console.warn('Initial backend fetch warning (using standard offline fallbacks):', e);
     }
@@ -66,14 +87,38 @@ const MainApp: React.FC = () => {
 
   const handleExecutionComplete = (result: PipelineRunResponse) => {
     setLatestResult(result);
-    setIsMock(result.is_mock);
-    setActiveTab('result');
+    setConversationHistory((prev) => {
+      const answerSnippet = (result.synthesis?.final_response || '').slice(0, 450);
+      const updated: ConversationTurn[] = [
+        ...prev,
+        { role: 'user' as const, content: result.query_text },
+        { role: 'assistant' as const, content: answerSnippet },
+      ].slice(-8); // Keep last 8 turns (4 Q&A pairs)
+      try {
+        localStorage.setItem('multi_llm_context_window', JSON.stringify(updated));
+      } catch {}
+      return updated;
+    });
     apiService.getAnalytics().then(setAnalytics).catch(() => {});
+  };
+
+  const handleClearContext = () => {
+    setChatMessages([]);
+    setConversationHistory([]);
+    setLatestResult(null);
+    try {
+      localStorage.removeItem('multi_llm_context_window');
+      localStorage.removeItem('multi_llm_chat_messages');
+    } catch {}
+  };
+
+  const handleNewChat = () => {
+    handleClearContext();
+    setActiveTab('query');
   };
 
   const handleSelectHistoryQuestion = (result: PipelineRunResponse) => {
     setLatestResult(result);
-    setIsMock(result.is_mock);
     setActiveTab('result');
   };
 
@@ -98,9 +143,8 @@ const MainApp: React.FC = () => {
       <Sidebar
         activeTab={activeTab === 'result' ? 'query' : activeTab}
         setActiveTab={setActiveTab}
-        isMock={isMock}
         onOpenAuth={handleOpenAuth}
-        onNewAnalysis={() => setActiveTab('query')}
+        onNewChat={handleNewChat}
         isCollapsed={isCollapsed}
         setIsCollapsed={setIsCollapsed}
         isMobileOpen={isMobileOpen}
@@ -122,7 +166,13 @@ const MainApp: React.FC = () => {
         </div>
 
         {/* Content Workspace */}
-        <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
+        <main
+          className={
+            activeTab === 'query'
+              ? 'flex-1 w-full max-w-4xl mx-auto px-4 sm:px-6 flex flex-col h-[calc(100vh-3.5rem)] lg:h-screen'
+              : 'flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8'
+          }
+        >
           {activeTab === 'dashboard' && (
             <DashboardPage
               analytics={analytics}
@@ -134,7 +184,15 @@ const MainApp: React.FC = () => {
           {activeTab === 'query' && (
             <QueryPage
               availableModels={models}
+              messages={chatMessages}
+              setMessages={setChatMessages}
               onExecutionComplete={handleExecutionComplete}
+              conversationHistory={conversationHistory}
+              onClearContext={handleClearContext}
+              onViewDetails={(res) => {
+                setLatestResult(res);
+                setActiveTab('result');
+              }}
             />
           )}
 

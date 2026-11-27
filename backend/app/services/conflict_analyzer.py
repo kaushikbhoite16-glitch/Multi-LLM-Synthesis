@@ -50,7 +50,7 @@ class ConflictAnalyzer:
         self,
         query: str,
         candidates: List[NormalizedResponse],
-        model: str = "openai/gpt-4o-mini"
+        model: str = "google/gemma-4-31b-it:free"
     ) -> ConflictAnalysisResult:
         """
         Extracts consensus, unique perspectives, and factual contradictions across candidate models.

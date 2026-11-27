@@ -61,26 +61,26 @@ router = APIRouter()
 # In-memory configured models pool with sensible defaults
 CONFIGURED_MODELS: List[ModelConfig] = [
     ModelConfig(
-        id="google/gemini-2.5-flash",
-        name="Gemini 2.5 Flash",
+        id="google/gemma-4-31b-it:free",
+        name="Gemma 4 31B IT (Free)",
         provider="Google",
         role="candidate",
         enabled=True,
         max_tokens=1500,
         temperature=0.7,
-        cost_per_1k_input=0.0001,
-        cost_per_1k_output=0.0004
+        cost_per_1k_input=0.0,
+        cost_per_1k_output=0.0
     ),
     ModelConfig(
-        id="openai/gpt-4o-mini",
-        name="GPT-4o Mini",
-        provider="OpenAI",
-        role="candidate",
+        id="perplexity/pplx-decider-v1.3:free",
+        name="PPLX Decider v1.3 (Evaluator)",
+        provider="Perplexity",
+        role="evaluator",
         enabled=True,
         max_tokens=1500,
         temperature=0.7,
-        cost_per_1k_input=0.00015,
-        cost_per_1k_output=0.0006
+        cost_per_1k_input=0.0,
+        cost_per_1k_output=0.0
     ),
     ModelConfig(
         id="meta-llama/llama-3.1-8b-instruct",
@@ -92,17 +92,6 @@ CONFIGURED_MODELS: List[ModelConfig] = [
         temperature=0.7,
         cost_per_1k_input=0.000055,
         cost_per_1k_output=0.000055
-    ),
-    ModelConfig(
-        id="openai/gpt-4o-mini",
-        name="GPT-4o Mini (Synthesizer)",
-        provider="OpenAI",
-        role="synthesizer",
-        enabled=True,
-        max_tokens=2000,
-        temperature=0.4,
-        cost_per_1k_input=0.00015,
-        cost_per_1k_output=0.0006
     )
 ]
 
@@ -821,7 +810,7 @@ async def get_saved_question_detail(
 
     synthesis_result = SynthesisResult(
         query_id=query_obj.id,
-        synthesis_model=synth.synthesis_model if synth else "openai/gpt-4o-mini",
+        synthesis_model=synth.synthesis_model if synth else "google/gemma-4-31b-it:free",
         context=synth.context or "" if synth else "",
         final_response=synth.final_response if synth else "No synthesized response available.",
         input_tokens=synth.input_tokens or 0 if synth else 0,
@@ -835,7 +824,7 @@ async def get_saved_question_detail(
     # Final evaluation
     final_eval = FinalEvaluationResult(
         synthesis_run_id=synth.id if synth else 0,
-        evaluator_model="openai/gpt-4o-mini",
+        evaluator_model="perplexity/pplx-decider-v1.3:free",
         relevance=8.5,
         correctness=8.5,
         completeness=8.5,

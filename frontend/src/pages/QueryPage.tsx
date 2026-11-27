@@ -1,145 +1,127 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import {
-  UserPreferences,
-  ModelConfig,
-  PipelineRunResponse
-} from '../types';
-import { PreferenceControls } from '../components/PreferenceControls';
-import { ModelSelector } from '../components/ModelSelector';
-import { PipelineStepper, StepItem } from '../components/PipelineStepper';
-import { apiService } from '../services/api';
-import {
+  Send,
   Sparkles,
-  ArrowUp,
+  Copy,
+  Check,
+  Trash2,
+  History,
+  ExternalLink,
+  AlertCircle,
   Loader2,
-  Sliders,
-  ChevronDown,
-  ChevronUp,
-  Cpu,
-  Zap,
-  Globe,
-  Layers,
-  CheckCircle2,
-  AlertCircle
+  Bot,
+  User as UserIcon,
 } from 'lucide-react';
+import {
+  ModelConfig,
+  PipelineRunResponse,
+  ConversationTurn,
+} from '../types';
+import { apiService } from '../services/api';
+
+export interface ChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  result?: PipelineRunResponse;
+  error?: string;
+}
 
 interface QueryPageProps {
   availableModels: ModelConfig[];
+  messages: ChatMessage[];
+  setMessages: React.Dispatch<React.SetStateAction<ChatMessage[]>>;
   onExecutionComplete: (result: PipelineRunResponse) => void;
+  conversationHistory: ConversationTurn[];
+  onClearContext: () => void;
+  onViewDetails: (result: PipelineRunResponse) => void;
 }
 
 export const QueryPage: React.FC<QueryPageProps> = ({
   availableModels,
+  messages,
+  setMessages,
   onExecutionComplete,
+  conversationHistory,
+  onClearContext,
+  onViewDetails,
 }) => {
-  const [query, setQuery] = useState('');
-  const [selectedModels, setSelectedModels] = useState<string[]>([
-    'google/gemini-2.5-flash',
-    'openai/gpt-4o-mini',
-    'meta-llama/llama-3.1-8b-instruct'
-  ]);
-  const [evaluatorModel, setEvaluatorModel] = useState<string>('openai/gpt-4o-mini');
-  const [synthesisModel, setSynthesisModel] = useState<string>('openai/gpt-4o-mini');
-  const [executionMode, setExecutionMode] = useState<'live' | 'simulation'>('simulation');
-  const [showAdvanced, setShowAdvanced] = useState(false);
-
-  const [preferences, setPreferences] = useState<UserPreferences>({
-    relevance_weight: 0.25,
-    correctness_weight: 0.25,
-    completeness_weight: 0.15,
-    clarity_weight: 0.15,
-    consistency_weight: 0.05,
-    preference_match_weight: 0.10,
-    conciseness_weight: 0.05,
-    technical_depth_weight: 0.0,
-    creativity_weight: 0.0,
-    cost_weight: 0.0,
-    token_weight: 0.0,
-    latency_weight: 0.0,
-    max_cost: 0.10,
-    max_tokens: 2500,
-    max_latency_ms: 15000,
-    scoring_mode: 'balanced'
-  });
-
+  const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
-  const initialSteps: StepItem[] = [
-    { id: 'query_analysis', name: '1. Query Analysis', status: 'idle' },
-    { id: 'generation', name: '2. Multi-LLM Calls', status: 'idle' },
-    { id: 'evaluation', name: '3. Semantic Eval', status: 'idle' },
-    { id: 'ranking', name: '4. Scoring & Ranking', status: 'idle' },
-    { id: 'conflicts', name: '5. Conflict Analysis', status: 'idle' },
-    { id: 'synthesis', name: '6. Master Synthesis', status: 'idle' },
-    { id: 'final_eval', name: '7. Final Validation', status: 'idle' },
-  ];
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages, isLoading]);
 
-  const [steps, setSteps] = useState<StepItem[]>(initialSteps);
-
-  const examplePrompts = [
-    {
-      title: 'Operating Systems & Architecture',
-      prompt: 'Explain virtual memory in operating systems, paging mechanisms, and page fault handling with a clear step-by-step example.'
-    },
-    {
-      title: 'Concurrent Algorithms & Data Structures',
-      prompt: 'Implement an LRU Cache in Python using a doubly linked list with O(1) operations, and explain thread-safety mechanisms.'
-    },
-    {
-      title: 'Probability & Scientific Inference',
-      prompt: 'Explain Bayes Theorem and derive posterior probability given prior and likelihood with a clinical diagnostic test example.'
-    },
-    {
-      title: 'Distributed Consensus & CAP Theorem',
-      prompt: 'Compare Raft and Paxos consensus algorithms: core phases, leader election, and split-brain resolution.'
+  const handleCopy = async (id: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedId(id);
+      setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 2000);
+    } catch {
+      // Ignore clipboard failures
     }
-  ];
-
-  const updateStepStatus = (id: string, status: 'idle' | 'running' | 'completed' | 'error') => {
-    setSteps((prev) =>
-      prev.map((s) => (s.id === id ? { ...s, status } : s))
-    );
   };
 
-  const handleRunPipeline = async () => {
-    if (!query.trim() || query.trim().length < 3) {
-      setError('Please enter a query of at least 3 characters.');
-      return;
-    }
+  const handleSend = async () => {
+    const trimmed = input.trim();
+    if (!trimmed || isLoading) return;
 
-    if (selectedModels.length === 0) {
-      setError('Please select at least one candidate model.');
-      return;
-    }
+    const userMsg: ChatMessage = {
+      id: `user-${Date.now()}`,
+      role: 'user',
+      content: trimmed,
+    };
 
-    setError(null);
+    setMessages((prev) => [...prev, userMsg]);
+    setInput('');
+    if (textareaRef.current) {
+      textareaRef.current.style.height = 'auto';
+    }
     setIsLoading(true);
-    setSteps(initialSteps.map((s) => ({ ...s, status: 'idle' })));
 
     try {
-      updateStepStatus('query_analysis', 'running');
-      await new Promise((r) => setTimeout(r, 400));
-      updateStepStatus('query_analysis', 'completed');
-      updateStepStatus('generation', 'running');
-
+      const enabledIds = availableModels
+        .filter((m) => m.enabled && m.role === 'candidate')
+        .map((m) => m.id);
       const result = await apiService.runPipeline({
-        query: query.trim(),
-        models: selectedModels,
-        evaluator_model: evaluatorModel,
-        synthesis_model: synthesisModel,
-        preferences: preferences,
-        execution_mode: executionMode
+        query: trimmed,
+        models: enabledIds.length > 0 ? enabledIds : undefined,
+        scoring_mode: 'balanced',
+        execution_mode: 'live',
+        conversation_history: conversationHistory,
       });
 
-      setSteps((prev) => prev.map((s) => ({ ...s, status: 'completed' })));
+      const assistantText =
+        result.synthesis?.final_response || 'No synthesized response was returned.';
+
+      const assistantMsg: ChatMessage = {
+        id: `assistant-${Date.now()}`,
+        role: 'assistant',
+        content: assistantText,
+        result,
+      };
+
+      setMessages((prev) => [...prev, assistantMsg]);
       onExecutionComplete(result);
     } catch (err: any) {
-      const errMsg = err?.response?.data?.detail || err.message || 'Pipeline execution failed.';
-      setError(errMsg);
-      setSteps((prev) =>
-        prev.map((s) => (s.status === 'running' ? { ...s, status: 'error' } : s))
-      );
+      const errDetail =
+        err?.response?.data?.detail ||
+        err?.message ||
+        'Failed to generate response. Please check that the backend is running.';
+
+      const errorMsg: ChatMessage = {
+        id: `error-${Date.now()}`,
+        role: 'assistant',
+        content: '',
+        error: typeof errDetail === 'string' ? errDetail : JSON.stringify(errDetail),
+      };
+      setMessages((prev) => [...prev, errorMsg]);
     } finally {
       setIsLoading(false);
     }
@@ -148,182 +130,195 @@ export const QueryPage: React.FC<QueryPageProps> = ({
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
-      handleRunPipeline();
+      handleSend();
     }
   };
 
+  const handleInputChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    setInput(e.target.value);
+    e.target.style.height = 'auto';
+    e.target.style.height = `${Math.min(e.target.scrollHeight, 160)}px`;
+  };
+
   return (
-    <div className="max-w-4xl mx-auto space-y-8 py-4 sm:py-8 animate-in fade-in duration-200">
-      {/* ChatGPT / Claude Style Welcome Header */}
-      <div className="text-center space-y-3">
-        <div className="w-14 h-14 mx-auto rounded-2xl bg-gradient-to-tr from-sky-500 via-indigo-500 to-purple-600 flex items-center justify-center shadow-xl shadow-sky-500/20">
-          <Sparkles className="w-7 h-7 text-white" />
+    <div className="flex flex-col h-full min-h-0">
+      {/* Compact Chat Header */}
+      <div className="flex items-center justify-between py-3.5 border-b border-slate-800/80 shrink-0">
+        <div className="flex items-center gap-2.5">
+          <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-sky-500/20 to-indigo-500/20 border border-sky-500/30 flex items-center justify-center">
+            <Sparkles className="w-4 h-4 text-sky-400" />
+          </div>
+          <div>
+            <h1 className="text-sm font-semibold text-white">Multi-LLM Assistant</h1>
+            <p className="text-[11px] text-slate-400">
+              Rank-guided synthesis with session context memory
+            </p>
+          </div>
         </div>
-        <h1 className="text-2xl sm:text-3xl font-bold text-white tracking-tight">
-          What would you like to synthesize today?
-        </h1>
-        <p className="text-xs sm:text-sm text-slate-400 max-w-xl mx-auto">
-          Query multiple frontier AI models simultaneously, evaluate criteria, detect contradictions, and synthesize an optimal answer.
-        </p>
 
-        {/* Mode Selector Pill */}
-        <div className="inline-flex items-center p-1 rounded-xl bg-slate-900 border border-slate-800 text-xs">
-          <button
-            onClick={() => setExecutionMode('simulation')}
-            className={`px-3 py-1.5 rounded-lg font-medium transition-all ${
-              executionMode === 'simulation'
-                ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30 shadow-xs'
-                : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            Simulation (Mock)
-          </button>
-          <button
-            onClick={() => setExecutionMode('live')}
-            className={`px-3 py-1.5 rounded-lg font-medium transition-all ${
-              executionMode === 'live'
-                ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 shadow-xs'
-                : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            Live API (Real Gateway)
-          </button>
+        <div className="flex items-center gap-2">
+          {conversationHistory.length > 0 && (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-sky-500/10 text-sky-300 border border-sky-500/20">
+              <History className="w-3 h-3" />
+              Context: {conversationHistory.length} turns
+            </span>
+          )}
+          {(messages.length > 0 || conversationHistory.length > 0) && (
+            <button
+              onClick={onClearContext}
+              disabled={isLoading}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium text-slate-400 hover:text-rose-300 hover:bg-rose-500/10 border border-transparent hover:border-rose-500/20 transition-colors disabled:opacity-50"
+              title="Clear chat and context window"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Clear Chat</span>
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Prominent Question Input Box (ChatGPT/Claude Inspired) */}
-      <div className="relative rounded-3xl bg-slate-900/90 border border-slate-800 shadow-2xl focus-within:border-sky-500/60 focus-within:ring-2 focus-within:ring-sky-500/20 transition-all p-4">
-        <textarea
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={handleKeyDown}
-          placeholder="Ask a complex question, challenge multiple LLMs, or request code synthesis... (Press Enter to run, Shift+Enter for new line)"
-          rows={3}
-          disabled={isLoading}
-          className="w-full bg-transparent text-slate-100 placeholder-slate-500 resize-none text-sm focus:outline-none min-h-[90px] max-h-[300px]"
-        />
-
-        <div className="flex items-center justify-between pt-3 border-t border-slate-800/80 text-xs">
-          <div className="flex items-center space-x-2 text-slate-400">
-            <span className="font-mono text-[11px] hidden sm:inline">
-              Selected Models: {selectedModels.length}
-            </span>
-            <span className="hidden sm:inline">•</span>
-            <span className="text-[11px] font-mono">
-              Mode: <strong className={executionMode === 'live' ? 'text-emerald-400' : 'text-amber-400'}>{executionMode.toUpperCase()}</strong>
-            </span>
+      {/* Scrollable Message Thread */}
+      <div className="flex-1 overflow-y-auto py-6 space-y-6 pr-1">
+        {messages.length === 0 && !isLoading ? (
+          <div className="h-full flex flex-col items-center justify-center text-center px-4 py-12">
+            <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-sky-500/20 to-indigo-500/20 border border-sky-500/30 flex items-center justify-center mb-4">
+              <Sparkles className="w-6 h-6 text-sky-400" />
+            </div>
+            <h2 className="text-xl sm:text-2xl font-semibold text-white tracking-tight">
+              How can I help you today?
+            </h2>
+            <p className="text-sm text-slate-400 mt-2 max-w-md">
+              Ask any question. Multiple LLMs collaborate and synthesize a single verified answer while remembering your conversation context.
+            </p>
           </div>
-
-          <div className="flex items-center space-x-2">
-            <button
-              onClick={() => setShowAdvanced(!showAdvanced)}
-              className="flex items-center space-x-1 px-3 py-1.5 rounded-xl text-slate-400 hover:text-slate-200 hover:bg-slate-800 transition-colors"
-            >
-              <Sliders className="w-3.5 h-3.5" />
-              <span className="text-[11px] hidden sm:inline">Configure</span>
-              {showAdvanced ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
-            </button>
-
-            <button
-              onClick={handleRunPipeline}
-              disabled={isLoading || !query.trim()}
-              className="flex items-center space-x-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-sky-500 to-indigo-600 hover:from-sky-400 hover:to-indigo-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-semibold text-xs shadow-md shadow-sky-500/25 transition-all"
-            >
-              {isLoading ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>Synthesizing...</span>
-                </>
-              ) : (
-                <>
-                  <span>Run Analysis</span>
-                  <ArrowUp className="w-4 h-4" />
-                </>
-              )}
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {error && (
-        <div className="p-4 rounded-2xl bg-red-500/10 border border-red-500/20 text-red-300 text-xs flex items-center space-x-2.5">
-          <AlertCircle className="w-4 h-4 shrink-0 text-red-400" />
-          <span>{error}</span>
-        </div>
-      )}
-
-      {/* Stepper Pipeline Progress (Visible When Running) */}
-      {isLoading && (
-        <div className="p-6 rounded-3xl bg-slate-900/90 border border-slate-800 space-y-4 animate-in fade-in">
-          <div className="flex items-center space-x-2 text-sky-400 text-xs font-semibold">
-            <Loader2 className="w-4 h-4 animate-spin" />
-            <span>Multi-Agent Research Pipeline In Progress...</span>
-          </div>
-          <PipelineStepper steps={steps} />
-        </div>
-      )}
-
-      {/* Clickable Example Prompts (Claude / ChatGPT 2x2 Grid) */}
-      {!isLoading && (
-        <div className="space-y-3">
-          <p className="text-xs font-semibold uppercase tracking-wider text-slate-400 font-mono">
-            Explore Example Benchmarks
-          </p>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {examplePrompts.map((p, idx) => (
-              <div
-                key={idx}
-                onClick={() => setQuery(p.prompt)}
-                className="p-4 rounded-2xl bg-slate-900/60 hover:bg-slate-900 border border-slate-800/80 hover:border-slate-700 cursor-pointer transition-all group"
-              >
-                <div className="flex items-center justify-between mb-1.5">
-                  <span className="text-xs font-semibold text-slate-200 group-hover:text-sky-300 transition-colors">
-                    {p.title}
-                  </span>
-                  <ArrowUp className="w-3.5 h-3.5 text-slate-500 group-hover:text-sky-400 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-all rotate-45" />
+        ) : (
+          messages.map((msg) => {
+            if (msg.role === 'user') {
+              return (
+                <div key={msg.id} className="flex justify-end gap-3">
+                  <div className="max-w-[85%] sm:max-w-[75%] rounded-2xl rounded-tr-sm px-4 py-3 bg-sky-600/20 border border-sky-500/30 text-slate-100 text-sm leading-relaxed whitespace-pre-wrap">
+                    {msg.content}
+                  </div>
+                  <div className="w-8 h-8 rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center shrink-0 mt-0.5">
+                    <UserIcon className="w-4 h-4 text-slate-300" />
+                  </div>
                 </div>
-                <p className="text-[11px] text-slate-400 line-clamp-2 leading-relaxed">
-                  {p.prompt}
-                </p>
+              );
+            }
+
+            return (
+              <div key={msg.id} className="flex justify-start gap-3">
+                <div className="w-8 h-8 rounded-full bg-gradient-to-br from-sky-500/20 to-indigo-500/20 border border-sky-500/30 flex items-center justify-center shrink-0 mt-0.5">
+                  <Bot className="w-4 h-4 text-sky-400" />
+                </div>
+                <div className="flex-1 min-w-0 max-w-[90%] sm:max-w-[85%]">
+                  {msg.error ? (
+                    <div className="rounded-2xl rounded-tl-sm px-4 py-3 bg-rose-950/40 border border-rose-500/30 text-rose-200 text-sm flex items-start gap-2.5">
+                      <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                      <span>{msg.error}</span>
+                    </div>
+                  ) : (
+                    <div className="rounded-2xl rounded-tl-sm px-4 py-3.5 bg-slate-900/70 border border-slate-800 text-slate-200 text-sm leading-relaxed">
+                      <div className="prose prose-invert prose-sm max-w-none prose-p:leading-relaxed prose-pre:bg-slate-950 prose-pre:border prose-pre:border-slate-800 prose-code:text-sky-300 prose-headings:text-white prose-strong:text-white prose-a:text-sky-400">
+                        <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                          {msg.content}
+                        </ReactMarkdown>
+                      </div>
+
+                      <div className="mt-3 pt-2.5 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+                        <div className="flex items-center gap-2">
+                          {msg.result?.synthesis?.synthesis_model && (
+                            <span className="px-2 py-0.5 rounded bg-slate-800/80 text-slate-300 border border-slate-700/60">
+                              {msg.result.synthesis.synthesis_model}
+                            </span>
+                          )}
+                          {msg.result?.total_pipeline_latency_ms !== undefined && (
+                            <span>{(msg.result.total_pipeline_latency_ms / 1000).toFixed(1)}s</span>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            onClick={() => handleCopy(msg.id, msg.content)}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded hover:bg-slate-800 text-slate-400 hover:text-slate-200 transition-colors"
+                          >
+                            {copiedId === msg.id ? (
+                              <>
+                                <Check className="w-3.5 h-3.5 text-emerald-400" />
+                                <span className="text-emerald-400">Copied</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3.5 h-3.5" />
+                                <span>Copy</span>
+                              </>
+                            )}
+                          </button>
+
+                          {msg.result && (
+                            <button
+                              onClick={() => onViewDetails(msg.result!)}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded hover:bg-slate-800 text-slate-400 hover:text-sky-300 transition-colors"
+                            >
+                              <ExternalLink className="w-3.5 h-3.5" />
+                              <span>View Details</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
               </div>
-            ))}
+            );
+          })
+        )}
+
+        {isLoading && (
+          <div className="flex justify-start gap-3">
+            <div className="w-8 h-8 rounded-full bg-gradient-to-br from-sky-500/20 to-indigo-500/20 border border-sky-500/30 flex items-center justify-center shrink-0 mt-0.5">
+              <Bot className="w-4 h-4 text-sky-400" />
+            </div>
+            <div className="rounded-2xl rounded-tl-sm px-4 py-3 bg-slate-900/70 border border-slate-800 text-slate-300 text-sm inline-flex items-center gap-2.5">
+              <Loader2 className="w-4 h-4 text-sky-400 animate-spin" />
+              <span>Synthesizing response across models...</span>
+            </div>
           </div>
+        )}
+
+        <div ref={messagesEndRef} />
+      </div>
+
+      {/* Pinned Bottom Input Bar */}
+      <div className="py-4 border-t border-slate-800/80 shrink-0 bg-[#0b0f19]">
+        <div className="relative flex items-end gap-2 bg-slate-900/90 border border-slate-700/80 focus-within:border-sky-500/60 rounded-2xl px-3.5 py-2.5 shadow-lg transition-colors">
+          <textarea
+            ref={textareaRef}
+            rows={1}
+            value={input}
+            onChange={handleInputChange}
+            onKeyDown={handleKeyDown}
+            placeholder="Message Multi-LLM Assistant..."
+            disabled={isLoading}
+            className="flex-1 bg-transparent text-sm text-slate-100 placeholder-slate-500 resize-none focus:outline-none max-h-40 py-1.5 leading-relaxed disabled:opacity-60"
+          />
+          <button
+            onClick={handleSend}
+            disabled={!input.trim() || isLoading}
+            className="p-2 rounded-xl bg-sky-500 hover:bg-sky-400 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 font-medium transition-colors shrink-0"
+            title="Send message (Enter)"
+          >
+            {isLoading ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Send className="w-4 h-4" />
+            )}
+          </button>
         </div>
-      )}
-
-      {/* Collapsible Advanced Options Section */}
-      {showAdvanced && (
-        <div className="p-6 rounded-3xl bg-slate-900/80 border border-slate-800 space-y-6 animate-in fade-in duration-150">
-          <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-            <h3 className="text-sm font-semibold text-slate-200 flex items-center space-x-2">
-              <Sliders className="w-4 h-4 text-sky-400" />
-              <span>Multi-LLM Synthesis Configuration</span>
-            </h3>
-            <span className="text-[11px] text-slate-400 font-mono">Custom Param Tuning</span>
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <ModelSelector
-              availableModels={availableModels}
-              selectedModels={selectedModels}
-              onToggleModel={(modelId: string) => {
-                setSelectedModels((prev) =>
-                  prev.includes(modelId) ? prev.filter((m) => m !== modelId) : [...prev, modelId]
-                );
-              }}
-              evaluatorModel={evaluatorModel}
-              setEvaluatorModel={setEvaluatorModel}
-              synthesisModel={synthesisModel}
-              setSynthesisModel={setSynthesisModel}
-            />
-
-            <PreferenceControls
-              preferences={preferences}
-              onChange={setPreferences}
-            />
-          </div>
-        </div>
-      )}
+        <p className="text-[11px] text-slate-500 text-center mt-2">
+          Press Enter to send, Shift+Enter for a new line
+        </p>
+      </div>
     </div>
   );
 };

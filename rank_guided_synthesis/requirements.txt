@@ -1,0 +1,19 @@
+# ==============================================================================
+# Rank-Guided RAG Synthesis Model — Local & API Dependencies
+# ==============================================================================
+# For Windows local development (dataset prep, validation, evaluation, FastAPI).
+# For Linux Cloud GPU fine-tuning (Kaggle / Colab), use requirements-train.txt.
+# ==============================================================================
+
+fastapi>=0.110.0,<1.0.0
+uvicorn[standard]>=0.28.0,<1.0.0
+pydantic>=2.6.0,<3.0.0
+pydantic-settings>=2.2.0,<3.0.0
+httpx>=0.27.0,<1.0.0
+python-dotenv>=1.0.1,<2.0.0
+datasets>=4.0.0,<5.0.0
+huggingface_hub>=0.25.0,<3.0.0
+numpy>=1.26.0,<3.0.0
+tqdm>=4.66.0,<5.0.0
+pytest>=8.0.0,<10.0.0
+pytest-asyncio>=0.23.0,<1.0.0

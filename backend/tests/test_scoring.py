@@ -5,6 +5,7 @@ from app.schemas.pydantic_models import (
     EvaluationResult,
     UserPreferenceSchema
 )
+from app.services.ranking import RankingEngine
 
 def test_min_max_normalization():
     vals = [10.0, 20.0, 30.0]
@@ -65,3 +66,75 @@ def test_composite_scoring_quality_first():
     assert len(scores) == 2
     assert scores[0]["overall_score"] == 9.0
     assert scores[1]["overall_score"] == 8.0
+
+
+def test_ranking_prioritizes_relevance_over_composite_score():
+    candidates = [
+        NormalizedResponse(
+            response_id=1,
+            model="google/gemini",
+            provider="Google",
+            response_text="An irrelevant but well-formatted response."
+        ),
+        NormalizedResponse(
+            response_id=2,
+            model="openai/gpt",
+            provider="OpenAI",
+            response_text="A relevant response."
+        ),
+        NormalizedResponse(
+            response_id=3,
+            model="meta/llama",
+            provider="Meta",
+            response_text="Another relevant response."
+        )
+    ]
+    evaluations = [
+        EvaluationResult(
+            response_id=candidate.response_id,
+            model=candidate.model,
+            evaluator_model="eval",
+            relevance=5.0,
+            correctness=5.0,
+            completeness=5.0,
+            clarity=5.0,
+            consistency=5.0,
+            preference_match=5.0,
+            overall_score=8.0,
+            reasoning=""
+        )
+        for candidate in candidates
+    ]
+    evidence_evaluations = [
+        {
+            "response_id": 1,
+            "model": "google/gemini",
+            "final_score": 4.17,
+            "breakdown": {"relevance": 2.2}
+        },
+        {
+            "response_id": 2,
+            "model": "openai/gpt",
+            "final_score": 3.49,
+            "breakdown": {"relevance": 3.6}
+        },
+        {
+            "response_id": 3,
+            "model": "meta/llama",
+            "final_score": 3.37,
+            "breakdown": {"relevance": 3.2}
+        }
+    ]
+
+    ranking = RankingEngine.rank_responses(
+        candidates,
+        evaluations,
+        UserPreferenceSchema(),
+        evidence_evaluations=evidence_evaluations
+    )
+
+    assert [row.model for row in ranking] == [
+        "openai/gpt",
+        "meta/llama",
+        "google/gemini"
+    ]

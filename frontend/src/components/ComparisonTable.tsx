@@ -21,7 +21,7 @@ export const ComparisonTable: React.FC<ComparisonTableProps> = ({ ranking, evalu
             <tr className="border-b border-slate-800 bg-slate-950/70 text-slate-400 font-mono">
               <th className="py-3 px-4">RANK</th>
               <th className="py-3 px-4">MODEL / PROVIDER</th>
-              <th className="py-3 px-4 text-center">OVERALL SCORE</th>
+              <th className="py-3 px-4 text-center">QUALITY SCORE</th>
               <th className="py-3 px-4 text-center">RELEVANCE</th>
               <th className="py-3 px-4 text-center">CORRECTNESS</th>
               <th className="py-3 px-4 text-center">CLARITY</th>
@@ -117,7 +117,7 @@ export const ComparisonTable: React.FC<ComparisonTableProps> = ({ ranking, evalu
               {/* Score & Resource Metrics */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div className="bg-slate-950/50 p-2.5 rounded-xl border border-slate-800">
-                  <span className="text-slate-400 block text-[10px]">Composite Score</span>
+                  <span className="text-slate-400 block text-[10px]">Quality Score (tie-breaker)</span>
                   <span className="text-base font-bold text-sky-400 font-mono">
                     {selectedResponse.overall_score.toFixed(2)}/10
                   </span>

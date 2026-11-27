@@ -9,7 +9,8 @@ import {
   AuthResponse,
   QuestionHistoryItem,
   AdminStats,
-  AdminUserItem
+  AdminUserItem,
+  ConversationTurn
 } from '../types';
 
 // Determine API Base URL dynamically:
@@ -122,6 +123,7 @@ export const apiService = {
     preferences?: UserPreferences;
     scoring_mode?: string;
     execution_mode?: 'live' | 'simulation';
+    conversation_history?: ConversationTurn[];
   }): Promise<PipelineRunResponse> {
     const res = await apiClient.post<PipelineRunResponse>('/run', payload);
     return res.data;

@@ -20,7 +20,7 @@ class FinalEvaluator:
         synthesis: SynthesisResult,
         ranked_candidates: List[RankedResponse],
         preferences: Optional[UserPreferenceSchema] = None,
-        evaluator_model: str = "openai/gpt-4o-mini",
+        evaluator_model: str = "perplexity/pplx-decider-v1.3:free",
         force_mock: bool = False
     ) -> FinalEvaluationResult:
         """

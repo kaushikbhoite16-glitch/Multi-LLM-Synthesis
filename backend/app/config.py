@@ -49,11 +49,10 @@ class Settings(BaseSettings):
         return _normalize_database_url(v)
     
     # Defaults
-    DEFAULT_EVALUATOR_MODEL: str = os.getenv("DEFAULT_EVALUATOR_MODEL", "openai/gpt-4o-mini")
-    DEFAULT_SYNTHESIS_MODEL: str = os.getenv("DEFAULT_SYNTHESIS_MODEL", "openai/gpt-4o-mini")
+    DEFAULT_EVALUATOR_MODEL: str = os.getenv("DEFAULT_EVALUATOR_MODEL", "perplexity/pplx-decider-v1.3:free")
+    DEFAULT_SYNTHESIS_MODEL: str = os.getenv("DEFAULT_SYNTHESIS_MODEL", "google/gemma-4-31b-it:free")
     DEFAULT_CANDIDATE_MODELS: List[str] = [
-        "google/gemini-2.5-flash",
-        "openai/gpt-4o-mini",
+        "google/gemma-4-31b-it:free",
         "meta-llama/llama-3.1-8b-instruct"
     ]
     
@@ -127,6 +126,13 @@ class Settings(BaseSettings):
         or os.getenv("DOCUMENT_STORAGE_DIR")
         or os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "documents")
     )
+
+    # Rank-Guided RAG Synthesis Model Integration (Phase 8)
+    RANK_GUIDED_SYNTHESIS_ENABLED: bool = os.getenv("RANK_GUIDED_SYNTHESIS_ENABLED", "false").lower() in ("true", "1", "yes")
+    RANK_GUIDED_SYNTHESIS_URL: str = os.getenv("RANK_GUIDED_SYNTHESIS_URL", "")
+    RANK_GUIDED_HF_TOKEN: str = os.getenv("HF_TOKEN", "")
+    RANK_GUIDED_SYNTHESIS_MODEL: str = os.getenv("RANK_GUIDED_SYNTHESIS_MODEL", "kaushik39/qwen2.5-1.5b-rank-guided-synthesis")
+    RANK_GUIDED_TIMEOUT_SECONDS: float = float(os.getenv("RANK_GUIDED_TIMEOUT_SECONDS", "360.0"))
 
 settings = Settings()
 

@@ -2,21 +2,13 @@ import React from 'react';
 import {
   MessageSquarePlus,
   History,
-  LayoutDashboard,
-  Scale,
-  TrendingUp,
-  FlaskConical,
-  Cpu,
-  SlidersHorizontal,
-  UserCheck,
   ShieldCheck,
   LogOut,
   LogIn,
   ChevronLeft,
   ChevronRight,
   Layers,
-  Sparkles,
-  Database
+  Plus
 } from 'lucide-react';
 
 import { useAuth } from '../context/AuthContext';
@@ -24,9 +16,8 @@ import { useAuth } from '../context/AuthContext';
 interface SidebarProps {
   activeTab: string;
   setActiveTab: (tab: string) => void;
-  isMock: boolean;
   onOpenAuth: (mode?: 'login' | 'signup' | 'forgot' | 'admin') => void;
-  onNewAnalysis: () => void;
+  onNewChat: () => void;
   isCollapsed: boolean;
   setIsCollapsed: (v: boolean) => void;
   isMobileOpen: boolean;
@@ -36,9 +27,8 @@ interface SidebarProps {
 export const Sidebar: React.FC<SidebarProps> = ({
   activeTab,
   setActiveTab,
-  isMock,
   onOpenAuth,
-  onNewAnalysis,
+  onNewChat,
   isCollapsed,
   setIsCollapsed,
   isMobileOpen,
@@ -48,17 +38,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const isAdmin = user?.role === 'admin';
 
   const navItems = [
-    { id: 'query', label: 'New Exploration', icon: MessageSquarePlus, badge: 'AI' },
-    { id: 'history', label: 'Question History', icon: History },
-    { id: 'knowledge-base', label: 'Knowledge Base', icon: Database, badge: 'RAG' },
-    { id: 'dashboard', label: 'System Overview', icon: LayoutDashboard },
-    { id: 'comparison', label: 'Model Benchmarking', icon: Scale },
-
-    { id: 'analytics', label: 'Analytics & Pareto', icon: TrendingUp },
-    { id: 'experiments', label: 'Hypothesis Suite', icon: FlaskConical },
-    { id: 'models', label: 'Model Catalog', icon: Cpu },
-    { id: 'evaluation', label: 'Evaluation Weights', icon: SlidersHorizontal },
-    { id: 'human-eval', label: 'Human Evaluation', icon: UserCheck },
+    { id: 'query', label: 'AI Chat', icon: MessageSquarePlus },
+    { id: 'history', label: 'Chat History', icon: History },
   ];
 
   const handleSelectTab = (tabId: string) => {
@@ -88,7 +69,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   Multi-LLM Synthesis
                 </span>
                 <span className="text-[10px] text-slate-400 font-medium tracking-wide mt-1 truncate">
-                  Adaptive AI Architecture
+                  Rank-Guided RAG Chat
                 </span>
               </div>
             )}
@@ -103,46 +84,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </button>
         </div>
 
-        {/* Live / Simulation Mode Indicator */}
-        {!isCollapsed ? (
-          <div className="mt-4 flex items-center justify-between px-3 py-1.5 rounded-lg bg-slate-900/80 border border-slate-800 text-xs">
-            <span className="text-[11px] text-slate-400 font-medium">Pipeline Gateway</span>
-            {isMock ? (
-              <span className="inline-flex items-center space-x-1 text-[10px] font-mono font-semibold px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-400 border border-amber-500/20">
-                <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse"></span>
-                <span>SIMULATION</span>
-              </span>
-            ) : (
-              <span className="inline-flex items-center space-x-1 text-[10px] font-mono font-semibold px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
-                <span>LIVE API</span>
-              </span>
-            )}
-          </div>
-        ) : (
-          <div className="mt-3 flex justify-center">
-            <span
-              className={`w-2.5 h-2.5 rounded-full ${
-                isMock ? 'bg-amber-400 animate-pulse' : 'bg-emerald-400'
-              }`}
-              title={isMock ? 'Mode: Simulation' : 'Mode: Live API'}
-            />
-          </div>
-        )}
-
-        {/* Prominent "New Prompt / Analysis" Action */}
+        {/* Prominent "New Chat" Action */}
         <button
           onClick={() => {
-            onNewAnalysis();
+            onNewChat();
             setIsMobileOpen(false);
           }}
-          className={`mt-3 w-full flex items-center justify-center space-x-2 py-2.5 px-3 rounded-xl bg-gradient-to-r from-sky-500 to-indigo-600 hover:from-sky-400 hover:to-indigo-500 text-white font-medium text-xs shadow-md shadow-sky-500/20 transition-all ${
+          className={`mt-4 w-full flex items-center justify-center space-x-2 py-2.5 px-3 rounded-xl bg-gradient-to-r from-sky-500 to-indigo-600 hover:from-sky-400 hover:to-indigo-500 text-white font-medium text-xs shadow-md shadow-sky-500/20 transition-all ${
             isCollapsed ? 'px-0' : ''
           }`}
-          title="New Prompt Exploration"
+          title="Start New Chat"
         >
-          <Sparkles className="w-4 h-4 shrink-0" />
-          {!isCollapsed && <span>New Analysis</span>}
+          <Plus className="w-4 h-4 shrink-0" />
+          {!isCollapsed && <span>New Chat</span>}
         </button>
       </div>
 
@@ -164,11 +118,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
             >
               <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-sky-400' : 'text-slate-400'}`} />
               {!isCollapsed && <span className="truncate">{item.label}</span>}
-              {!isCollapsed && item.badge && !isActive && (
-                <span className="ml-auto text-[9px] font-mono px-1.5 py-0.5 rounded bg-slate-800 text-slate-400">
-                  {item.badge}
-                </span>
-              )}
             </button>
           );
         })}

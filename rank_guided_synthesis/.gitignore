@@ -1,0 +1,33 @@
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Python caches & virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+venv/
+.venv/
+env/
+
+# Model weights, checkpoints & large artifacts
+model/adapter/*
+!model/adapter/.gitkeep
+model/merged/*
+!model/merged/.gitkeep
+*.safetensors
+*.bin
+*.pt
+*.pth
+*.ckpt
+wandb/
+outputs/
+checkpoints/
+
+# Logs & OS files
+*.log
+logs/
+.DS_Store
+Thumbs.db

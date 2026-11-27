@@ -1,3 +1,8 @@
+export interface ConversationTurn {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
 export interface UserPreferences {
   relevance_weight: number;
   correctness_weight: number;

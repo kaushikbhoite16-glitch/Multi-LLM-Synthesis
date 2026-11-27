@@ -59,7 +59,9 @@ class ContextBuilder:
             scores_str = ", ".join([f"{k}: {v}" for k, v in cand.criteria_scores.items()])
             cand_sec = (
                 f"{divider}\n"
-                f"CANDIDATE RESPONSE #{idx + 1} (Rank #{cand.rank} | Overall Score: {cand.overall_score}/10)\n"
+                f"CANDIDATE RESPONSE #{idx + 1} "
+                f"(Rank #{cand.rank} | Relevance: {cand.criteria_scores.get('relevance', 0.0)}/10 "
+                f"| Quality Score: {cand.overall_score}/10)\n"
                 f"{divider}\n"
                 f"Model: {cand.model} (Provider: {cand.provider})\n\n"
                 f"Evaluation Scores:\n{scores_str}\n"
@@ -99,9 +101,9 @@ class ContextBuilder:
             "You are the Final Synthesizer in a RAG-like Multi-LLM Response Synthesis Architecture.\n"
             "Your task is to synthesize ONE master response tailored to the user's specific query and preferences.\n"
             "Rules:\n"
-            "1. Combine accurate, verified, and useful information from across all candidate responses.\n"
+            "1. Prioritize relevant candidates, while grounding factual selections against retrieved evidence.\n"
             "2. Prioritize user style and depth requirements (e.g. beginner friendly or deep technical, concise or thorough).\n"
-            "3. Do NOT blindly pick the highest-ranked candidate or blindly follow majority vote.\n"
+            "3. Candidate ranking is relevance-first; do NOT blindly pick the highest-ranked response or majority vote when evidence contradicts it.\n"
             "4. Carefully resolve all flagged contradictions and dismiss unsupported or dubious claims.\n"
             "5. Eliminate duplicated phrases, redundant fluff, and filler.\n"
             "6. Provide a cohesive, elegant, comprehensive, and well-structured answer.\n"

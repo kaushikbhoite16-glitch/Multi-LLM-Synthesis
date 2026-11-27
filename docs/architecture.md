@@ -2,7 +2,7 @@
 
 ## System Overview
 
-The **Multi-LLM Response Evaluation and Adaptive Answer Synthesis System** is a RAG-like response synthesis architecture where the retrieval corpus consists of evaluated LLM responses rather than external documents.
+The **Multi-LLM Response Evaluation and Adaptive Answer Synthesis System** combines multi-model response evaluation with retrieval-augmented generation. Synthesis context includes evaluated model responses and evidence retrieved from general and academic collections plus a query-driven, TTL-cached live web collection.
 
 ---
 
@@ -20,45 +20,54 @@ The **Multi-LLM Response Evaluation and Adaptive Answer Synthesis System** is a 
 - Deterministic heuristic fallback via keyword pattern matching
 - Output: `QueryAnalysisResult` (Pydantic model)
 
-### 3. Response Evaluator (`services/evaluator.py`)
+### 3. Hybrid RAG Retriever (`rag/hybrid_retriever.py`)
+- Searches local general and academic collections and includes live web retrieval for default queries
+- Uses Tavily when configured, with DuckDuckGo, Bing, and Wikipedia fallbacks
+- Chunks and stores web evidence in a query-scoped cache with expiration, then combines dense and BM25 retrieval
+- Passes source URLs and evidence excerpts into synthesis for grounding and citations
+
+### 4. Response Evaluator (`services/evaluator.py`)
 - Parallel async evaluation of all candidates by a designated evaluator LLM
 - 8 semantic criteria: relevance, correctness, completeness, clarity, consistency, preference_match, conciseness, technical_depth
-- Structured JSON output with automatic parse validation and retry
+- Maps OpenRouter Decisions API scores into `EvaluationResult` for PPLX Decider; decision-only models do not generate candidate or synthesis text
+- Generative evaluators use structured JSON output with automatic parse validation and retry
 - Text-heuristic fallback protocol with model-aware adjustments
+- When live web evidence is available, candidate relevance is replaced by the average claim-to-web-evidence similarity score (0-10); without web evidence it falls back to query relevance
 
-### 4. Scoring Engine (`services/scoring.py`)
+### 5. Scoring Engine (`services/scoring.py`)
 - Configurable weighted quality score: `Q = Σ(w_i × C_i)` where `Σw_i = 1.0`
 - Min-max normalized resource penalties (cost, tokens, latency)
 - 4 scoring modes: quality-first, balanced, cost-aware, user-customized
 - Composite: `S = clamp(0,10, (Q × α) - Penalty + (1-α)×5)`
 
-### 5. Ranking Engine (`services/ranking.py`)
-- Sorts candidates by composite scores (descending)
+### 6. Ranking Engine (`services/ranking.py`)
+- Ranks candidates by relevance first, using composite quality/resource scores as tie-breakers
 - Note: Rank #1 is **input to synthesis** — NOT automatically the final answer
 
-### 6. Conflict Analyzer (`services/conflict_analyzer.py`)
+### 7. Conflict Analyzer (`services/conflict_analyzer.py`)
 - LLM-based cross-validation of candidate claims
 - Identifies: shared consensus, unique contributions, factual contradictions, uncertainty zones
 - Severity classification: low / medium / high
 - Heuristic fallback with domain-specific claim patterns
 
-### 7. Context Builder (`services/context_builder.py`)
+### 8. Context Builder (`services/context_builder.py`)
 - Constructs structured synthesis prompt with clearly delineated sections:
-  - User Query, User Preferences, Candidate Responses (with scores + metrics)
+  - User Query, Retrieved Evidence, User Preferences, Candidate Responses (with scores + metrics)
   - Agreement analysis, Contradiction catalogue, Synthesis instructions
 - Explicit guidance to resolve conflicts and avoid blindly following consensus
 
-### 8. Synthesizer (`services/synthesizer.py`)
+### 9. Synthesizer (`services/synthesizer.py`)
 - Receives the full structured context
 - Generates a single coherent user-tailored answer
+- Uses retrieved evidence in offline mode rather than static canned topic responses
 - Does NOT expose internal evaluation metadata in output
 
-### 9. Final Evaluator (`services/final_evaluator.py`)
+### 10. Final Evaluator (`services/final_evaluator.py`)
 - Evaluates the synthesized response using identical criteria as candidates
 - Computes `improvement_pct = ((final_score - best_candidate_score) / best_candidate_score) × 100`
 - Enables direct empirical comparison for research
 
-### 10. Pipeline Orchestrator (`services/pipeline.py`)
+### 11. Pipeline Orchestrator (`services/pipeline.py`)
 - Coordinates all 9 stages sequentially (with parallel sub-stages where safe)
 - Persists all data to database for research reproducibility
 - Returns complete `PipelineRunResponse` for frontend and API consumers
@@ -72,11 +81,17 @@ PipelineRunRequest {query, models, preferences}
         │
         ├── QueryAnalyzer → QueryAnalysisResult
         │
+        ├── HybridRetriever.retrieve_evidence()
+        │   └── [query-relevant evidence chunks + source URLs]
+        │
         ├── OpenRouter.generate_parallel_responses()
         │   └── [NormalizedResponse × N]  (tokens, cost, latency from API)
         │
         ├── ResponseEvaluator.evaluate_candidates_parallel()
         │   └── [EvaluationResult × N]
+        │
+        ├── EvidenceScorer.rank_candidates()
+        │   └── [web-evidence relevance + claim support scores × N]
         │
         ├── ScoringEngine.calculate_composite_scores()
         │   └── [{quality_score, resource_penalty, overall_score} × N]
@@ -88,7 +103,7 @@ PipelineRunRequest {query, models, preferences}
         │   └── ConflictAnalysisResult {shared, unique, contradictions}
         │
         ├── ContextBuilder.build_structured_context()
-        │   └── str  (formatted structured synthesis prompt)
+        │   └── str  (candidate responses + retrieved evidence)
         │
         ├── SynthesizerService.synthesize()
         │   └── SynthesisResult {final_response, tokens, cost, latency}

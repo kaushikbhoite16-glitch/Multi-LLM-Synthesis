@@ -1,0 +1,37 @@
+{
+  "splits": {
+    "train": {
+      "split": "train",
+      "row_count": 10000,
+      "error_count": 0,
+      "sample_errors": [],
+      "avg_total_chars": 3084.3,
+      "max_total_chars": 4205,
+      "avg_candidates": 4.0
+    },
+    "validation": {
+      "split": "validation",
+      "row_count": 1000,
+      "error_count": 0,
+      "sample_errors": [],
+      "avg_total_chars": 3010.4,
+      "max_total_chars": 4202,
+      "avg_candidates": 4.0
+    },
+    "test": {
+      "split": "test",
+      "row_count": 1000,
+      "error_count": 0,
+      "sample_errors": [],
+      "avg_total_chars": 3084.9,
+      "max_total_chars": 4200,
+      "avg_candidates": 4.0
+    }
+  },
+  "leakage_checks": {
+    "train_validation_query_overlap": 0,
+    "train_test_query_overlap": 0,
+    "validation_test_query_overlap": 0
+  },
+  "passed": true
+}

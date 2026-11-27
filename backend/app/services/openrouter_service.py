@@ -12,6 +12,7 @@ from app.schemas.pydantic_models import NormalizedResponse
 MODEL_PRICING_CATALOG = {
     "google/gemini-2.0-flash-001": {"input": 0.10, "output": 0.40, "provider": "Google"},
     "google/gemini-2.5-flash": {"input": 0.075, "output": 0.30, "provider": "Google"},
+    "google/gemma-4-31b-it:free": {"input": 0.0, "output": 0.0, "provider": "Google"},
     "google/gemini-flash-1.5": {"input": 0.075, "output": 0.30, "provider": "Google"},
     "openai/gpt-4o-mini": {"input": 0.15, "output": 0.60, "provider": "OpenAI"},
     "openai/gpt-4o": {"input": 2.50, "output": 10.00, "provider": "OpenAI"},
@@ -20,8 +21,10 @@ MODEL_PRICING_CATALOG = {
     "meta-llama/llama-3.1-8b-instruct": {"input": 0.055, "output": 0.055, "provider": "Meta"},
     "meta-llama/llama-3.1-70b-instruct": {"input": 0.35, "output": 0.40, "provider": "Meta"},
     "mistralai/mistral-7b-instruct": {"input": 0.06, "output": 0.06, "provider": "MistralAI"},
-    "deepseek/deepseek-chat": {"input": 0.14, "output": 0.28, "provider": "DeepSeek"}
+    "deepseek/deepseek-chat": {"input": 0.14, "output": 0.28, "provider": "DeepSeek"},
+    "perplexity/pplx-decider-v1.3:free": {"input": 0.0, "output": 0.0, "provider": "Perplexity"}
 }
+DECISIONS_ONLY_MODELS = frozenset({"perplexity/pplx-decider-v1.3:free"})
 
 def classify_query_topic(query: str) -> str:
     """Accurately classifies the technical query topic using word boundaries."""
@@ -63,6 +66,15 @@ class OpenRouterService:
         self.api_key = settings.OPENROUTER_API_KEY
         self.base_url = settings.OPENROUTER_BASE_URL.rstrip("/")
         self.timeout = settings.REQUEST_TIMEOUT_SECONDS
+        self._client: Optional[httpx.AsyncClient] = None
+
+    def _get_client(self) -> httpx.AsyncClient:
+        if self._client is None or self._client.is_closed:
+            self._client = httpx.AsyncClient(
+                timeout=self.timeout,
+                limits=httpx.Limits(max_connections=30, max_keepalive_connections=15),
+            )
+        return self._client
 
     def has_api_key(self) -> bool:
         return bool(self.api_key and len(self.api_key.strip()) > 5)
@@ -72,6 +84,56 @@ class OpenRouterService:
         input_cost = (prompt_tokens / 1_000_000.0) * pricing["input"]
         output_cost = (completion_tokens / 1_000_000.0) * pricing["output"]
         return round(input_cost + output_cost, 6)
+
+    async def generate_decisions(
+        self,
+        model: str,
+        state: str,
+        questions: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        """Calls OpenRouter's typed Decisions API for decision-only models."""
+        if not self.has_api_key():
+            raise RuntimeError("OPENROUTER_API_KEY is required for Decisions API calls.")
+
+        base_url = self.base_url
+        if base_url.endswith("/api/v1"):
+            base_url = base_url[:-len("/api/v1")]
+        endpoint = f"{base_url}/api/alpha/decisions"
+        headers = {
+            "Authorization": f"Bearer {self.api_key}",
+            "Content-Type": "application/json"
+        }
+        payload = {
+            "model": model,
+            "state": state,
+            "questions": questions
+        }
+
+        log_stage("model", f"{model} decisions started")
+        try:
+            client = self._get_client()
+            response = await client.post(endpoint, headers=headers, json=payload)
+        except httpx.HTTPError as e:
+            logger.error(f"OpenRouter Decisions request failed for {model}: {e}")
+            raise RuntimeError(f"OpenRouter Decisions request failed: {e}") from e
+
+        if response.status_code != 200:
+            error_message = f"HTTP {response.status_code}: {response.text[:200]}"
+            logger.error(f"OpenRouter Decisions call failed for {model}: {error_message}")
+            raise RuntimeError(error_message)
+
+        data = response.json()
+        if not isinstance(data.get("answers"), dict):
+            raise ValueError(f"OpenRouter Decisions response for {model} had no answers object.")
+
+        usage = data.get("usage", {})
+        log_stage(
+            "model",
+            f"{model} decisions completed",
+            tokens=usage.get("input_tokens", 0) + usage.get("output_tokens", 0),
+            cost=f"${float(usage.get('cost', 0.0)):.6f}"
+        )
+        return data
 
     def _extract_user_query(self, messages: List[Dict[str, str]]) -> str:
         """Extracts the underlying user query even if wrapped inside structured context."""
@@ -111,6 +173,19 @@ class OpenRouterService:
         pricing_info = MODEL_PRICING_CATALOG.get(model, {"provider": model.split("/")[0] if "/" in model else "AI"})
         provider = pricing_info.get("provider", "OpenRouter")
 
+        if model in DECISIONS_ONLY_MODELS:
+            return NormalizedResponse(
+                response_id=response_id,
+                model=model,
+                provider=provider,
+                response_text="",
+                status="error",
+                error_message="This model only supports OpenRouter's Decisions API and cannot generate text.",
+                latency_ms=int((time.perf_counter() - start_time) * 1000),
+                is_fallback=False,
+                execution_mode="live"
+            )
+
         if not self.has_api_key() or force_mock or settings.MOCK_MODE:
             return await self._generate_mock_response(
                 model=model,
@@ -137,11 +212,11 @@ class OpenRouterService:
 
         try:
             log_stage("model", f"{model} started")
-            async with httpx.AsyncClient(timeout=self.timeout) as client:
-                res = await client.post(f"{self.base_url}/chat/completions", headers=headers, json=payload)
-                elapsed_ms = int((time.perf_counter() - start_time) * 1000)
+            client = self._get_client()
+            res = await client.post(f"{self.base_url}/chat/completions", headers=headers, json=payload)
+            elapsed_ms = int((time.perf_counter() - start_time) * 1000)
 
-                if res.status_code != 200:
+            if res.status_code != 200:
                     err_msg = f"HTTP {res.status_code}: {res.text[:200]}"
                     logger.error(f"OpenRouter call failed for {model}: {err_msg}")
                     # Detect expired API key, auth errors, credit exhaustion, or rate limits
@@ -175,44 +250,44 @@ class OpenRouterService:
                         execution_mode="live"
                     )
 
-                data = res.json()
-                generation_id = data.get("id")
-                choices = data.get("choices", [])
-                response_text = choices[0]["message"]["content"] if choices else ""
-                
-                usage = data.get("usage", {})
-                prompt_tokens = usage.get("prompt_tokens", 0)
-                completion_tokens = usage.get("completion_tokens", 0)
-                total_tokens = usage.get("total_tokens", prompt_tokens + completion_tokens)
-                
-                # Try getting actual cost from OpenRouter usage object or calculate
-                cost = usage.get("total_cost")
-                if cost is None:
-                    cost = self.calculate_cost(model, prompt_tokens, completion_tokens)
+            data = res.json()
+            generation_id = data.get("id")
+            choices = data.get("choices", [])
+            response_text = choices[0]["message"]["content"] if choices else ""
+            
+            usage = data.get("usage", {})
+            prompt_tokens = usage.get("prompt_tokens", 0)
+            completion_tokens = usage.get("completion_tokens", 0)
+            total_tokens = usage.get("total_tokens", prompt_tokens + completion_tokens)
+            
+            # Try getting actual cost from OpenRouter usage object or calculate
+            cost = usage.get("total_cost")
+            if cost is None:
+                cost = self.calculate_cost(model, prompt_tokens, completion_tokens)
 
-                log_stage(
-                    "model",
-                    f"{model} completed",
-                    tokens=total_tokens,
-                    cost=f"${cost:.6f}",
-                    latency=f"{elapsed_ms}ms"
-                )
+            log_stage(
+                "model",
+                f"{model} completed",
+                tokens=total_tokens,
+                cost=f"${cost:.6f}",
+                latency=f"{elapsed_ms}ms"
+            )
 
-                return NormalizedResponse(
-                    response_id=response_id,
-                    model=model,
-                    provider=provider,
-                    response_text=response_text,
-                    input_tokens=prompt_tokens,
-                    output_tokens=completion_tokens,
-                    total_tokens=total_tokens,
-                    cost=float(cost),
-                    latency_ms=elapsed_ms,
-                    status="success",
-                    generation_id=generation_id,
-                    is_fallback=False,
-                    execution_mode="live"
-                )
+            return NormalizedResponse(
+                response_id=response_id,
+                model=model,
+                provider=provider,
+                response_text=response_text,
+                input_tokens=prompt_tokens,
+                output_tokens=completion_tokens,
+                total_tokens=total_tokens,
+                cost=float(cost),
+                latency_ms=elapsed_ms,
+                status="success",
+                generation_id=generation_id,
+                is_fallback=False,
+                execution_mode="live"
+            )
 
         except httpx.TimeoutException:
             elapsed_ms = int((time.perf_counter() - start_time) * 1000)
